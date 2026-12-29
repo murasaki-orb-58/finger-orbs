@@ -27,7 +27,7 @@ try{
   lm=await HandLandmarker.createFromOptions(files,{
     baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
     runningMode:'VIDEO', numHands:2});
-  $('msg').textContent='新版9：人差し指を立てると青'; $('go').hidden=false;
+  $('msg').textContent='新版10：人差し指を立てると青'; $('go').hidden=false;
 }catch(e){ $('msg').textContent='読み込めませんでした。ネット接続を確認して再読み込みしてください'; }
 
 async function start(){
@@ -207,6 +207,11 @@ function effects(hands,now,dt){
   if(fuse){ fusing(hands,now,dt); return; }
   if(held){ hold(hands,now); return; }
   if(now<cool) return;
+  const h=hands[0];
+  // 中指を曲げて親指を開いている＝惑星の準備なので、青は出さない
+  if(h && h.ext[0] && !h.ext[1] && dist(h.p[4],h.p[10])>h.size*.6){
+    blue=null; touch=0; $('msg').textContent='親指とくっつけると惑星'; return;
+  }
   const t=tips(hands);
   if(!t.length){blue=null; return;}
   if(blue) t.sort((a,b)=>dist(a,blue)-dist(b,blue));
