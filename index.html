@@ -27,7 +27,7 @@ try{
   lm=await HandLandmarker.createFromOptions(files,{
     baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
     runningMode:'VIDEO', numHands:4, minHandDetectionConfidence:.3, minHandPresenceConfidence:.3, minTrackingConfidence:.3});
-  $('msg').textContent='新版11：人差し指を立てると青'; $('go').hidden=false;
+  $('msg').textContent='新版12：人差し指を立てると青'; $('go').hidden=false;
 }catch(e){ $('msg').textContent='読み込めませんでした。ネット接続を確認して再読み込みしてください'; }
 
 async function start(){
@@ -83,7 +83,7 @@ function purple(p,r){
 
 // 親指と人差し指でつまむと、黒い惑星と黄色い輪
 // 出ているときは判定をゆるくして、ちらつきを防ぐ
-const pinching=h=>dist(h.p[4],h.p[8])<h.size*(planet?.65:.45) && dist(h.p[4],h.p[12])>h.size*.3;
+const pinching=h=>dist(h.p[4],h.p[8])<h.size*(planet&&planet.active?.65:.45) && dist(h.p[4],h.p[12])>h.size*.3;
 let touch=0;
 // 玉に反応する手は1つだけ：追っている手、なければ一番近い（大きく映る）手
 function pick(list){
@@ -94,12 +94,15 @@ function pick(list){
 }
 let planet=null;
 function drawPlanet(h){
-  if(!h){
-    if(planet&&performance.now()-planet.seen<300) h=planet.hand; else {planet=null; return;}
-  }else if(planet){planet.seen=performance.now(); planet.hand=h;}
-  const x=(h.p[4].x+h.p[8].x)/2, y=(h.p[4].y+h.p[8].y)/2;
-  if(!planet) planet={x,y,r:h.size*.3,born:performance.now(),seen:performance.now(),hand:h};
-  planet.x+=(x-planet.x)*.5; planet.y+=(y-planet.y)*.5; planet.r+=(h.size*.3-planet.r)*.2;
+  const now=performance.now();
+  if(h){
+    const x=(h.p[4].x+h.p[8].x)/2, y=(h.p[4].y+h.p[8].y)/2, size=Math.max(h.size*.3,c.height*.025);
+    if(!planet) planet={x,y,r:size,born:now};
+    planet.x+=(x-planet.x)*.5; planet.y+=(y-planet.y)*.5; planet.r+=(size-planet.r)*.2; planet.seen=now;
+  }
+  if(planet && now-planet.seen>30000) planet=null;   // 30秒たったら消える
+  if(!planet) return;
+  planet.active=!!h;
   const t=(performance.now()-planet.born)/1000, r=planet.r*Math.min(1,.2+t*2), p=planet;
   const ring=(from,to)=>{
     for(const [w,rx,color] of [[.5,1.9,'#ffb30055'],[.2,1.75,'#ffe45c'],[.07,1.55,'#ffffff'],[.05,2.2,'#ffd23acc']]){
@@ -169,6 +172,13 @@ function fusing(hands,now,dt){
 function flight(dt){
   shots=shots.filter(o=>{
     o.age+=dt;
+    if(planet){
+      const k=Math.min(o.age/.6,1), e=k*k;
+      const q={x:o.x0+(planet.x-o.x0)*e, y:o.y0+(planet.y-o.y0)*e};
+      purple(q,o.r*(1-.2*k));
+      if(k<1) return true;
+      combine(q,o.r); return false;
+    }
     const z=o.age*3.2, scale=1/(1+z), go=c.height*.9*o.age*(.35+.65*scale);
     // 指の向きに進みつつ、画面の奥（中央）へ吸い込まれる
     const pull=1-scale;
@@ -188,6 +198,56 @@ function flight(dt){
     g.globalAlpha=1;
     return true;
   });
+}
+
+let finale=null;
+function combine(p,r){
+  finale={x:(p.x+planet.x)/2,y:(p.y+planet.y)/2,r:Math.max(r,planet.r),age:0,boom:false};
+  planet=null; held=null; cool=performance.now()+3500; flash=.6;
+  $('msg').textContent='虚空崩壊！！';
+}
+function drawFinale(dt){
+  const f=finale; if(!f) return;
+  f.age+=dt;
+  const W=c.width, H=c.height, M=Math.max(W,H);
+  g.save();
+  if(f.age<1.3){   // 吸い込み：紫と黄色が回りながら黒い穴へ
+    const k=f.age/1.3, R=f.r*(1+k*2.2);
+    g.fillStyle=`rgba(10,0,25,${k*.65})`; g.fillRect(0,0,W,H);
+    for(let i=0;i<50;i++){
+      const a=i*2.39+f.age*(4+k*9), d=M*.6*(1-((k*1.7+i*.137)%1))+R;
+      g.strokeStyle=i%2?'#d27bff':'#ffe45c'; g.lineWidth=W*.006;
+      g.beginPath(); g.arc(f.x,f.y,d,a,a+.35); g.stroke();
+    }
+    for(const [col,off] of [[PURPLE,0],['#ffc400',Math.PI]]){
+      const a=f.age*(6+k*18)+off, d=R*2.2*(1-k);
+      ball({x:f.x+Math.cos(a)*d,y:f.y+Math.sin(a)*d*.6},col,f.r);
+    }
+    disc(f.x,f.y,R,'#000');
+    g.strokeStyle='#fff'; g.lineWidth=R*.12; g.beginPath(); g.arc(f.x,f.y,R,0,7); g.stroke();
+    g.strokeStyle='#e58cff'; g.lineWidth=R*.2; g.beginPath(); g.ellipse(f.x,f.y,R*2.3,R*.6,-.3+f.age,0,7); g.stroke();
+  }else{           // 大爆発
+    if(!f.boom){
+      f.boom=true; flash=1.3;
+      spray(f,250,M*1.2,'#ffffff',1.4); spray(f,150,M*.9,'#d27bff',1.6); spray(f,150,M*.7,'#ffe45c',1.6);
+    }
+    const k=(f.age-1.3)/1.8;
+    if(k>=1){finale=null; g.restore(); return;}
+    const shake=W*.035*(1-k);
+    g.drawImage(c,(Math.random()-.5)*shake,(Math.random()-.5)*shake);
+    g.globalCompositeOperation='lighter'; g.globalAlpha=1-k;
+    for(let i=0;i<18;i++){
+      const a=i*Math.PI/9+f.age*.6;
+      g.fillStyle=i%2?'#b026ff':'#ffd23a';
+      g.beginPath(); g.moveTo(f.x,f.y); g.arc(f.x,f.y,M*1.5,a,a+.09); g.fill();
+    }
+    ['#ffffff','#d27bff','#ffe45c'].forEach((col,i)=>{
+      const q=Math.max(0,k-i*.13);
+      g.strokeStyle=col; g.lineWidth=W*.05*(1-k); g.beginPath(); g.arc(f.x,f.y,M*1.1*(1-Math.pow(1-q,3)),0,7); g.stroke();
+    });
+    glow(f,PURPLE,W*.2*(1-k)+f.r);
+  }
+  g.restore();
 }
 
 function drawSparks(dt){
@@ -241,9 +301,11 @@ function loop(){
   const big=hands;  // 距離では切り捨てない
   const busy=(held||fuse) ? pick(big) : null;      // 紫を持つ手は惑星にしない
   const ph=big.find(h=>h!==busy&&pinching(h));
-  drawPlanet(ph);
+  if(!finale) drawPlanet(ph);
   const one=busy||pick(big.filter(h=>h!==ph));
   effects(one?[one]:[],now,dt);
+  if(planet&&held&&dist(held,planet)<held.r+planet.r) combine(held,held.r);
+  drawFinale(dt);
   drawSparks(dt);
   if(flash>0){ g.fillStyle=`rgba(245,235,255,${flash*.85})`; g.fillRect(0,0,c.width,c.height); flash-=dt*3.5; }
 }
