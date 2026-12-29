@@ -71,7 +71,37 @@ function hold(hands,now){
   $('msg').textContent=held.armed?'指を弾くと飛ぶ':'指を曲げて構える';
 }
 
+const snap=document.createElement('canvas'), sg=snap.getContext('2d');
+// 空間のねじれ：内側の円ほど大きく回して渦にし、網目を中心へ引き寄せる
+function warp(p,r){
+  const R=Math.min(r*4,Math.min(c.width,c.height)*.45), t=performance.now()/1000;
+  if(snap.width!==c.width||snap.height!==c.height){snap.width=c.width; snap.height=c.height;}
+  sg.drawImage(c,0,0);
+  for(let i=0;i<12;i++){
+    const k=i/12;
+    g.save(); g.beginPath(); g.arc(p.x,p.y,R*(1-k),0,7); g.clip();
+    g.translate(p.x,p.y); g.rotate(k*1.6+Math.sin(t*4)*k*.15); g.scale(1-k*.2,1-k*.2);
+    g.drawImage(snap,-p.x,-p.y); g.restore();
+  }
+  const G=R*1.8, step=G/6;
+  const bend=(x,y)=>{
+    const d=Math.hypot(x,y), f=Math.max(0,1-d/G), a=Math.atan2(y,x)+f*f*2.2+t*.6*f, m=d*(1-f*f*.6);
+    return [p.x+Math.cos(a)*m, p.y+Math.sin(a)*m];
+  };
+  g.save(); g.globalCompositeOperation='lighter'; g.lineWidth=Math.max(1,c.width/500);
+  const fade=g.createRadialGradient(p.x,p.y,0,p.x,p.y,G);
+  fade.addColorStop(0,'#e6ccff'); fade.addColorStop(.6,'#a98cff99'); fade.addColorStop(1,'#a98cff00');
+  g.strokeStyle=fade;
+  for(let u=-G;u<=G;u+=step) for(const flip of [false,true]){
+    g.beginPath();
+    for(let w=-G;w<=G;w+=step/3){ const q=flip?bend(u,w):bend(w,u); w===-G?g.moveTo(...q):g.lineTo(...q); }
+    g.stroke();
+  }
+  g.restore();
+}
+
 function orb(p,color,r){
+  if(color==='#a22bff') warp(p,r);
   g.globalCompositeOperation='lighter';
   const pulse=r*(1+Math.sin(performance.now()/80)*.07);
   const gr=g.createRadialGradient(p.x,p.y,0,p.x,p.y,pulse*2);
