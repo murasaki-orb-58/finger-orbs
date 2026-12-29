@@ -27,7 +27,7 @@ try{
   lm=await HandLandmarker.createFromOptions(files,{
     baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
     runningMode:'VIDEO', numHands:2});
-  $('msg').textContent='新版7：人差し指を立てると青'; $('go').hidden=false;
+  $('msg').textContent='新版8：人差し指を立てると青'; $('go').hidden=false;
 }catch(e){ $('msg').textContent='読み込めませんでした。ネット接続を確認して再読み込みしてください'; }
 
 async function start(){
@@ -69,13 +69,49 @@ function spray(p,n,speed,color='#ffffff',life=.7){
     sparks.push({x:p.x,y:p.y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life,max:life,color});
   }
 }
+function ball(p,color,r){
+  glow(p,color,r);
+  const f=g.createRadialGradient(p.x,p.y,0,p.x,p.y,r*1.15);
+  f.addColorStop(0,'#fff'); f.addColorStop(.25,'#fff'); f.addColorStop(.48,color+'bb'); f.addColorStop(.6,color); f.addColorStop(.86,color+'ee'); f.addColorStop(1,color+'00');
+  disc(p.x,p.y,r*1.15,f);
+}
 function purple(p,r){
-  const R=r*(1+Math.sin(performance.now()/70)*.06);
-  glow(p,PURPLE,R);
-  const f=g.createRadialGradient(p.x,p.y,0,p.x,p.y,R*1.1);
-  f.addColorStop(0,'#fff'); f.addColorStop(.25,'#fff'); f.addColorStop(.5,'#e27bff'); f.addColorStop(.8,'#a91fe6'); f.addColorStop(1,'#b43cffcc');
-  disc(p.x,p.y,R*1.1,f);
-  spray({x:p.x+(Math.random()-.5)*R*2,y:p.y+(Math.random()-.5)*R*2},2,R*9);
+  const R=r*(1+Math.sin(performance.now()/70)*.04);
+  ball(p,PURPLE,R);
+  spray({x:p.x+(Math.random()-.5)*R*2,y:p.y+(Math.random()-.5)*R*2},2,R*7);
+}
+
+// 親指と人差し指でつまむと、黒い惑星と黄色い輪
+const pinching=h=>dist(h.p[4],h.p[8])<h.size*.28 && dist(h.p[4],h.p[12])>h.size*.55;
+let planet=null;
+function drawPlanet(h){
+  if(!h){planet=null; return;}
+  const x=(h.p[4].x+h.p[8].x)/2, y=(h.p[4].y+h.p[8].y)/2;
+  if(!planet) planet={x,y,r:h.size*.3,born:performance.now()};
+  planet.x+=(x-planet.x)*.5; planet.y+=(y-planet.y)*.5; planet.r+=(h.size*.3-planet.r)*.2;
+  const t=(performance.now()-planet.born)/1000, r=planet.r*Math.min(1,.2+t*2), p=planet;
+  const ring=(from,to)=>{
+    for(const [w,rx,color] of [[.5,1.9,'#ffb30055'],[.2,1.75,'#ffe45c'],[.07,1.55,'#ffffff'],[.05,2.2,'#ffd23acc']]){
+      g.strokeStyle=color; g.lineWidth=r*w; g.beginPath(); g.ellipse(p.x,p.y,r*rx,r*rx*.32,-.3,from,to); g.stroke();
+    }
+  };
+  g.save();
+  g.globalCompositeOperation='lighter'; ring(Math.PI,Math.PI*2);
+  const f=g.createRadialGradient(p.x,p.y,r*.8,p.x,p.y,r*2);
+  f.addColorStop(0,'#fff3a0'); f.addColorStop(.2,'#ffc400aa'); f.addColorStop(1,'#ffc40000');
+  disc(p.x,p.y,r*2,f);
+  g.globalCompositeOperation='source-over'; disc(p.x,p.y,r,'#050205');
+  g.strokeStyle='#fff6c0'; g.lineWidth=r*.1; g.beginPath(); g.arc(p.x,p.y,r,0,7); g.stroke();
+  g.globalCompositeOperation='lighter'; ring(0,Math.PI);
+  for(let i=0;i<10;i++){const a=t*2.5+i*.63, d=r*(1.6+(i%3)*.35); disc(p.x+Math.cos(a)*d,p.y+Math.sin(a)*d*.35,r*.06,'#ffe97a');}
+  // 右上の文字表示
+  const u=c.width/36, lx=Math.min(p.x+r*1.5,c.width-u*11), ly=Math.max(p.y-r*3,u*5);
+  g.strokeStyle=g.fillStyle='#fff0a0'; g.lineWidth=Math.max(2,u*.1);
+  g.beginPath(); g.moveTo(p.x+r*.6,p.y-r*.8); g.lineTo(lx,ly); g.lineTo(lx+u*10.5,ly); g.stroke();
+  g.font=`bold ${u*2}px monospace`; g.fillText('[NULL]',lx+u*.5,ly-u*.5);
+  g.font=`${u*1.2}px monospace`;
+  g.fillText('SIZE 0.0900',lx+u*.5,ly+u*1.5); g.fillText('MASS '+(9+Math.sin(t*3)).toFixed(4),lx+u*.5,ly+u*3);
+  g.restore();
 }
 
 // 紫を持っている間の処理：指を曲げて構え、弾くように伸ばすと発射
@@ -101,19 +137,19 @@ function fusing(hands,now,dt){
   const h=[...hands].sort((a,b)=>dist(a.tip,fuse)-dist(b.tip,fuse))[0];
   if(h){fuse.x+=(h.tip.x-fuse.x)*.4; fuse.y+=(h.tip.y-fuse.y)*.4;}
   fuse.angle+=dt*(5+k*k*28);
-  const d=fuse.r*3.2*(1-k*k);
+  const d=fuse.r*2.4*(1-k*k);
   for(const [color,off] of [['#19c8ff',0],['#ff2b2b',Math.PI]]){
     for(let i=7;i>=0;i--){
       const a=fuse.angle+off-i*.2;
       g.globalAlpha=1-i/8;
-      glow({x:fuse.x+Math.cos(a)*d,y:fuse.y+Math.sin(a)*d*.8},color,fuse.r*(1-i*.09));
+      (i?glow:ball)({x:fuse.x+Math.cos(a)*d,y:fuse.y+Math.sin(a)*d*.8},color,fuse.r*(1-i*.09));
     }
     g.globalAlpha=1;
   }
   spray(fuse,1+Math.round(k*5),c.height*.4);
   $('msg').textContent='合体中…';
   if(k===1){
-    held={x:fuse.x,y:fuse.y,r:fuse.r*1.5,armed:0,seen:now}; fuse=null;
+    held={x:fuse.x,y:fuse.y,r:fuse.r*1.35,armed:0,seen:now}; fuse=null;
     flash=.9; spray(held,120,c.height);
   }
 }
@@ -163,12 +199,12 @@ function effects(hands,now,dt){
   if(!t.length){blue=null; return;}
   if(blue) t.sort((a,b)=>dist(a,blue)-dist(b,blue));
   const [a,b]=t; blue=a;
-  const r=a.size*.21;
+  const r=a.size*.3;
   if(b&&dist(a,b)/((a.size+b.size)/2)<.4){
     fuse={x:(a.x+b.x)/2,y:(a.y+b.y)/2,r:r,angle:0,start:now}; blue=null; return;
   }
-  glow(a,'#19c8ff',r); spray(a,1,a.size*2,'#bff0ff',.4);
-  if(b){ glow(b,'#ff2b2b',r); spray(b,1,b.size*2,'#ffc4c4',.4); }
+  ball(a,'#19c8ff',r); spray(a,1,a.size*2,'#bff0ff',.4);
+  if(b){ ball(b,'#ff2b2b',r); spray(b,1,b.size*2,'#ffc4c4',.4); }
   $('msg').textContent=b?'指先をくっつけると紫':'2本目を立てると赤';
 }
 
@@ -184,7 +220,9 @@ function loop(){
   const now=performance.now(), dt=Math.min((now-last)/1000,.05); last=now;
   const hands=read(lm.detectForVideo(v,now).landmarks);
   flight(dt);
-  effects(hands,now,dt);
+  const ph=hands.find(pinching);
+  drawPlanet(ph);
+  effects(hands.filter(h=>h!==ph),now,dt);
   drawSparks(dt);
   if(flash>0){ g.fillStyle=`rgba(245,235,255,${flash*.85})`; g.fillRect(0,0,c.width,c.height); flash-=dt*3.5; }
 }
