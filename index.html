@@ -18,8 +18,8 @@ button{font:inherit;padding:10px 18px;border-radius:8px;border:1px solid #fff8;b
 const $=id=>document.getElementById(id), c=$('c'), g=c.getContext('2d'), v=document.createElement('video');
 v.muted=true; v.playsInline=true;
 const CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-let lm, facing='user', blue=null, running=false, parts=[];
-let held=null, shots=[], cool=0, last=0;
+let lm, facing='user', blue=null, running=false;
+let held=null, fuse=null, shots=[], booms=[], sparks=[], flash=0, cool=0, last=0;
 
 try{
   const {FilesetResolver,HandLandmarker}=await import(CDN+'/vision_bundle.mjs');
@@ -27,7 +27,7 @@ try{
   lm=await HandLandmarker.createFromOptions(files,{
     baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
     runningMode:'VIDEO', numHands:2});
-  $('msg').textContent='新版5：人差し指を立てると青'; $('go').hidden=false;
+  $('msg').textContent='新版6：人差し指を立てると青'; $('go').hidden=false;
 }catch(e){ $('msg').textContent='読み込めませんでした。ネット接続を確認して再読み込みしてください'; }
 
 async function start(){
@@ -54,67 +54,119 @@ function read(hands){
 }
 const tips=hands=>hands.flatMap(h=>[8,12].filter((_,i)=>h.ext[i]).map(t=>({x:h.p[t].x,y:h.p[t].y,size:h.size})));
 
+const PURPLE='#b026ff';
+function disc(x,y,r,fill){ g.fillStyle=fill; g.beginPath(); g.arc(x,y,r,0,7); g.fill(); }
+function glow(p,color,r){
+  g.save(); g.globalCompositeOperation='lighter';
+  const R=r*2.6, f=g.createRadialGradient(p.x,p.y,0,p.x,p.y,R);
+  f.addColorStop(0,'#fff'); f.addColorStop(.16,'#fff'); f.addColorStop(.32,color); f.addColorStop(.5,color+'77'); f.addColorStop(1,color+'00');
+  disc(p.x,p.y,R,f); g.restore();
+}
+// 飛び散る粒子（白い光の線）
+function spray(p,n,speed,color='#ffffff',life=.7){
+  for(let i=0;i<n&&sparks.length<600;i++){
+    const a=Math.random()*7, v=speed*(.25+Math.random()*.75);
+    sparks.push({x:p.x,y:p.y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life,max:life,color});
+  }
+}
+function purple(p,r){
+  const R=r*(1+Math.sin(performance.now()/70)*.06);
+  glow(p,PURPLE,R);
+  spray({x:p.x+(Math.random()-.5)*R*2,y:p.y+(Math.random()-.5)*R*2},2,R*9);
+}
+
 // 紫を持っている間の処理：指を曲げて構え、弾くように伸ばすと発射
 function hold(hands,now){
   const h=[...hands].sort((a,b)=>dist(a.tip,held)-dist(b.tip,held))[0];
-  if(!h){ if(now-held.seen>1500) held=null; else orb(held,'#a22bff',held.r); return; }
+  if(!h){ if(now-held.seen>1500) held=null; else purple(held,held.r); return; }
   held.seen=now;
   if(!h.ext[0]&&!h.ext[1]) held.armed=now;
   if(held.armed && h.ext[0]&&h.ext[1]){
     const dx=h.tip.x-h.base.x, dy=h.tip.y-h.base.y, n=Math.hypot(dx,dy)||1;
-    const speed=Math.max(c.width,c.height)*1.3;
-    shots.push({x:held.x,y:held.y,vx:dx/n*speed,vy:dy/n*speed,r:held.r});
-    held=null; cool=now+700; $('msg').textContent='発射！'; return;
+    shots.push({x0:held.x,y0:held.y,dx:dx/n,dy:dy/n,r:held.r,age:0});
+    spray(held,40,c.height*.8);
+    held=null; cool=now+1600; $('msg').textContent='発射！'; return;
   }
   held.x+=(h.tip.x-held.x)*.5; held.y+=(h.tip.y-held.y)*.5;
-  orb(held,'#a22bff',held.r);
+  purple(held,held.r);
   $('msg').textContent=held.armed?'指を弾くと飛ぶ':'指を曲げて構える';
 }
 
-const snap=document.createElement('canvas'), sg=snap.getContext('2d');
-// 空間のねじれ：内側の円ほど大きく回して渦にし、網目を中心へ引き寄せる
-function warp(p,r){
-  const R=Math.min(r*4,Math.min(c.width,c.height)*.45), t=performance.now()/1000;
-  if(snap.width!==c.width||snap.height!==c.height){snap.width=c.width; snap.height=c.height;}
-  sg.drawImage(c,0,0);
-  for(let i=0;i<12;i++){
-    const k=i/12;
-    g.save(); g.beginPath(); g.arc(p.x,p.y,R*(1-k),0,7); g.clip();
-    g.translate(p.x,p.y); g.rotate(k*1.6+Math.sin(t*4)*k*.15); g.scale(1-k*.2,1-k*.2);
-    g.drawImage(snap,-p.x,-p.y); g.restore();
+// 青と赤が回りながらくっつく
+function fusing(hands,now,dt){
+  const k=Math.min((now-fuse.start)/900,1);
+  const h=[...hands].sort((a,b)=>dist(a.tip,fuse)-dist(b.tip,fuse))[0];
+  if(h){fuse.x+=(h.tip.x-fuse.x)*.4; fuse.y+=(h.tip.y-fuse.y)*.4;}
+  fuse.angle+=dt*(5+k*k*28);
+  const d=fuse.r*3.2*(1-k*k);
+  for(const [color,off] of [['#19c8ff',0],['#ff2b2b',Math.PI]]){
+    for(let i=7;i>=0;i--){
+      const a=fuse.angle+off-i*.2;
+      g.globalAlpha=1-i/8;
+      glow({x:fuse.x+Math.cos(a)*d,y:fuse.y+Math.sin(a)*d*.8},color,fuse.r*(1-i*.09));
+    }
+    g.globalAlpha=1;
+  }
+  spray(fuse,1+Math.round(k*5),c.height*.4);
+  $('msg').textContent='合体中…';
+  if(k===1){
+    held={x:fuse.x,y:fuse.y,r:fuse.r*1.35,armed:0,seen:now}; fuse=null;
+    flash=.9; spray(held,120,c.height);
   }
 }
 
-function disc(x,y,r,fill){ g.fillStyle=fill; g.beginPath(); g.arc(x,y,r,0,7); g.fill(); }
-function purple(p,r){
-  const t=performance.now()/1000, R=r*(1+Math.sin(t*12)*.04);
-  const ring=(r0,r1,stops)=>{const f=g.createRadialGradient(p.x,p.y,r0,p.x,p.y,r1); stops.forEach(s=>f.addColorStop(...s)); return f;};
-  g.save();
-  g.globalCompositeOperation='lighter';
-  disc(p.x,p.y,R*2.4,ring(R*.8,R*2.4,[[0,'#8a2be288'],[1,'#8a2be200']]));
-  g.globalCompositeOperation='source-over';
-  disc(p.x,p.y,R,ring(0,R,[[0,'#ffffff'],[.22,'#ffffff'],[.4,'#e58cff'],[.62,'#a62fe0'],[.88,'#8416c8ee'],[1,'#c257ffaa']]));
-  g.globalCompositeOperation='lighter';
-  // 玉の中と周りを回る小さな丸
-  for(let i=0;i<14;i++){
-    const a=i*2.4+t*(i%2?2.5:-1.8), d=R*(.45+(i%5)*.22);
-    disc(p.x+Math.cos(a)*d, p.y+Math.sin(a)*d*.85, R*(.035+(i%3)*.02), '#f0c8ffcc');
-  }
+// 奥へ飛んで爆発
+function flight(dt){
+  shots=shots.filter(o=>{
+    o.age+=dt;
+    const z=o.age*3.2, scale=1/(1+z), go=c.height*.9*o.age*(.35+.65*scale);
+    // 指の向きに進みつつ、画面の奥（中央）へ吸い込まれる
+    const pull=1-scale;
+    const p={x:(o.x0+o.dx*go)*(1-pull*.6)+c.width/2*pull*.6, y:(o.y0+o.dy*go)*(1-pull*.6)+c.height*.4*pull*.6};
+    purple(p,o.r*Math.max(scale,.22));
+    if(o.age<1.1) return true;
+    booms.push({x:p.x,y:p.y,age:0}); flash=1;
+    spray(p,220,c.height*1.1,'#ffffff',1.1); spray(p,120,c.height*.7,'#d27bff',1.3);
+    return false;
+  });
+  booms=booms.filter(b=>{
+    b.age+=dt; const k=b.age/1.2; if(k>=1) return false;
+    const R=Math.max(c.width,c.height)*.6*(1-Math.pow(1-k,3));
+    g.globalAlpha=1-k;
+    glow(b,PURPLE,R*.3);
+    g.strokeStyle='#e9c4ff'; g.lineWidth=c.width*.025*(1-k); g.beginPath(); g.arc(b.x,b.y,R,0,7); g.stroke();
+    g.globalAlpha=1;
+    return true;
+  });
+}
+
+function drawSparks(dt){
+  g.save(); g.globalCompositeOperation='lighter'; g.lineCap='round'; g.lineWidth=Math.max(2,c.width/350);
+  sparks=sparks.filter(q=>{
+    q.life-=dt; if(q.life<=0) return false;
+    q.x+=q.vx*dt; q.y+=q.vy*dt; q.vx*=.96; q.vy*=.96;
+    g.globalAlpha=q.life/q.max; g.strokeStyle=q.color;
+    g.beginPath(); g.moveTo(q.x,q.y); g.lineTo(q.x-q.vx*.035,q.y-q.vy*.035); g.stroke();
+    return true;
+  });
   g.restore();
 }
 
-function orb(p,color,r){
-  if(color==='#a22bff'){ warp(p,r); purple(p,r*.7); return; }
-  g.globalCompositeOperation='lighter';
-  const pulse=r*(1+Math.sin(performance.now()/80)*.07);
-  const gr=g.createRadialGradient(p.x,p.y,0,p.x,p.y,pulse*2);
-  gr.addColorStop(0,'#fff'); gr.addColorStop(.2,color); gr.addColorStop(.5,color+'88'); gr.addColorStop(1,color+'00');
-  g.fillStyle=gr; g.beginPath(); g.arc(p.x,p.y,pulse*2,0,7); g.fill();
-  for(let i=0;i<3;i++){
-    const a=Math.random()*7;
-    parts.push({x:p.x+Math.cos(a)*r*1.6,y:p.y+Math.sin(a)*r*1.6,cx:p.x,cy:p.y,color,life:1});
+function effects(hands,now,dt){
+  if(fuse){ fusing(hands,now,dt); return; }
+  if(held){ hold(hands,now); return; }
+  if(now<cool) return;
+  const t=tips(hands);
+  if(!t.length){blue=null; return;}
+  if(blue) t.sort((a,b)=>dist(a,blue)-dist(b,blue));
+  const [a,b]=t; blue=a;
+  const r=a.size*.11;
+  if(b&&dist(a,b)/((a.size+b.size)/2)<.4){
+    fuse={x:(a.x+b.x)/2,y:(a.y+b.y)/2,r:r*1.3,angle:0,start:now}; blue=null; return;
   }
-  g.globalCompositeOperation='source-over';
+  glow(a,'#19c8ff',r); spray(a,1,a.size*2,'#bff0ff',.4);
+  if(b){ glow(b,'#ff2b2b',r); spray(b,1,b.size*2,'#ffc4c4',.4); }
+  $('msg').textContent=b?'指先をくっつけると紫':'2本目を立てると赤';
 }
 
 function loop(){
@@ -128,35 +180,10 @@ function loop(){
 
   const now=performance.now(), dt=Math.min((now-last)/1000,.05); last=now;
   const hands=read(lm.detectForVideo(v,now).landmarks);
-  g.globalCompositeOperation='lighter';
-  parts=parts.filter(s=>(s.life-=.07)>0);
-  for(const s of parts){
-    s.x+=(s.cx-s.x)*.12; s.y+=(s.cy-s.y)*.12;
-    g.globalAlpha=s.life; g.fillStyle=s.color; g.fillRect(s.x,s.y,4,4);
-  }
-  g.globalAlpha=1; g.globalCompositeOperation='source-over';
-
-  shots=shots.filter(o=>{
-    o.x+=o.vx*dt; o.y+=o.vy*dt; orb(o,'#a22bff',o.r*=1.02);
-    return o.x>-200&&o.x<c.width+200&&o.y>-200&&o.y<c.height+200;
-  });
-
-  if(held){ hold(hands,now); return; }
-  if(now<cool) return;
-  const t=tips(hands);
-  if(!t.length){blue=null; return;}
-  // 前のフレームの青に近い指を青のままにする
-  if(blue) t.sort((a,b)=>dist(a,blue)-dist(b,blue));
-  const [a,b]=t; blue=a;
-  const r=a.size*.22;
-  if(!b){orb(a,'#1e7bff',r); $('msg').textContent='2本目を立てると赤'; return;}
-  if(dist(a,b)/((a.size+b.size)/2)<.4){
-    held={x:(a.x+b.x)/2,y:(a.y+b.y)/2,r:r*2,armed:0,seen:now}; blue=null;
-    orb(held,'#a22bff',held.r);
-  }else{
-    orb(a,'#1e7bff',r); orb(b,'#ff2b3d',r);
-    $('msg').textContent='指先をくっつけると紫';
-  }
+  flight(dt);
+  effects(hands,now,dt);
+  drawSparks(dt);
+  if(flash>0){ g.fillStyle=`rgba(245,235,255,${flash*.85})`; g.fillRect(0,0,c.width,c.height); flash-=dt*3.5; }
 }
 </script>
 </body>
