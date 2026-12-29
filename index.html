@@ -26,8 +26,8 @@ try{
   const files=await FilesetResolver.forVisionTasks(CDN+'/wasm');
   lm=await HandLandmarker.createFromOptions(files,{
     baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
-    runningMode:'VIDEO', numHands:2});
-  $('msg').textContent='新版10：人差し指を立てると青'; $('go').hidden=false;
+    runningMode:'VIDEO', numHands:4, minHandDetectionConfidence:.3, minHandPresenceConfidence:.3, minTrackingConfidence:.3});
+  $('msg').textContent='新版11：人差し指を立てると青'; $('go').hidden=false;
 }catch(e){ $('msg').textContent='読み込めませんでした。ネット接続を確認して再読み込みしてください'; }
 
 async function start(){
@@ -84,13 +84,12 @@ function purple(p,r){
 // 親指と人差し指でつまむと、黒い惑星と黄色い輪
 // 出ているときは判定をゆるくして、ちらつきを防ぐ
 const pinching=h=>dist(h.p[4],h.p[8])<h.size*(planet?.65:.45) && dist(h.p[4],h.p[12])>h.size*.3;
-let main=null, touch=0;
+let touch=0;
 // 玉に反応する手は1つだけ：追っている手、なければ一番近い（大きく映る）手
 function pick(list){
-  const ref=fuse||held||main;
+  const ref=fuse||held;
   const near=ref&&[...list].sort((a,b)=>dist(a.tip,ref)-dist(b.tip,ref))[0];
   const h=near&&dist(near.tip,ref)<near.size*2 ? near : [...list].sort((a,b)=>b.size-a.size)[0];
-  if(h) main=h.tip;
   return h;
 }
 let planet=null;
@@ -216,7 +215,7 @@ function effects(hands,now,dt){
   if(!t.length){blue=null; return;}
   if(blue) t.sort((a,b)=>dist(a,blue)-dist(b,blue));
   const [a,b]=t; blue=a;
-  const r=a.size*.3;
+  const r=Math.max(a.size*.3,c.height*.018);
   touch=b&&dist(a,b)/((a.size+b.size)/2)<.4 ? touch+1 : 0;
   if(touch>=4){
     touch=0;
@@ -239,7 +238,7 @@ function loop(){
   const now=performance.now(), dt=Math.min((now-last)/1000,.05); last=now;
   const hands=read(lm.detectForVideo(v,now).landmarks);
   flight(dt);
-  const big=hands.filter(h=>h.size>c.height*.06);  // 遠くの小さい手は無視
+  const big=hands;  // 距離では切り捨てない
   const busy=(held||fuse) ? pick(big) : null;      // 紫を持つ手は惑星にしない
   const ph=big.find(h=>h!==busy&&pinching(h));
   drawPlanet(ph);
